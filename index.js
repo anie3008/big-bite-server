@@ -163,8 +163,35 @@ app.get("/menu", async (req, res) => {
 });
 
 app.get('/menu/available', async (req, res) => {
-  const result = await menu.find({ status: "approved", isActive: true }).toArray();
-  res.send(result);
+  try{
+  const menuItems = await menu.find({ status: "approved", isActive: true })
+  .sort({ createdAt: -1 })
+      .limit(6)
+      .toArray();
+        const itemsWithVendor = await Promise.all(
+      menuItems.map(async (item) => {
+        const vendor = await users.findOne(
+          { _id: new ObjectId(item.vendorId) },
+          {
+            projection: {
+              name: 1,},
+            }
+          );
+           return {
+          ...item,
+          vendor: vendor
+            ? {
+                name: vendor.name,
+              }
+            : null,
+        };
+      })
+    );
+ res.send(itemsWithVendor);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({ message: "Failed to fetch menu items" });
+  }
 });
 
 app.get("/menu/:id", async (req, res) => {
