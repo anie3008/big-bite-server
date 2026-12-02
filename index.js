@@ -2,7 +2,9 @@ import express from 'express';
 import cors from 'cors'
 import { MongoClient, ObjectId } from 'mongodb';
 import 'dotenv/config'
+import Stripe from 'stripe'
 
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY)
 const app = express();
 const port = process.env.Port || 5000;
 
@@ -26,10 +28,39 @@ const database = connectedClient.db("bigbitedb");
 const users = database.collection("user")
 const menu = database.collection("menu")
 const orders = database.collection("orders")
+const payments = database.collection("payments")
 
 app.get('/', (req, res) => {
   res.send('Hello World!');
 });
+
+
+app.get("/users", async (req, res) => {
+  try {
+    const result = await users
+      .find(
+        {},
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            role: 1,
+            createdAt: 1,
+            banned: 1,
+          },
+        }
+      )
+      .toArray();
+
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({
+      message: "Failed to fetch users.",
+    });
+  }
+});
+
 
 app.get('/users/:id', async (req, res) => {
   const result = await users.findOne({
@@ -38,19 +69,101 @@ app.get('/users/:id', async (req, res) => {
   res.send(result);
 })
 
-app.post('/menu', async (req, res) => {
-  const menuItem = req.body;
-  const result = await menu.insertOne(menuItem);
-  res.send(result)
+app.get('/users/:id/premium', async(req, res) => {
+  try{
+  const id = req.params.id;
+  const query = {_id: new ObjectId(id) };
+  const result = await users.findOne(query, {projection: {subscriptionPlan: 1} });
+  if (!result) {
+      return res.status(404).send({ message: "User not found" });
+    }
+
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({ message: "Something went wrong" });
+  }
 })
 
-app.get('/menu', async (req, res) => {
+app.patch("/users/:id", async (req, res) => {
+  const { id } = req.params;
+  const { name, image } = req.body;
+
+  const result = await users.updateOne(
+    { _id: new ObjectId(id) },
+    {
+      $set: { name, image },
+    }
+  );
+
+  res.send(result);
+});
+
+app.post('/menu', async (req, res) => {
+   try {
+    const menuItem = req.body;
+    const { vendorId } = menuItem;
+
+    // Find the vendor
+    const vendor = await users.findOne({
+      _id: new ObjectId(vendorId),
+      role: "vendor",
+    });
+
+    if (!vendor) {
+      return res.status(404).send({
+        message: "Vendor not found",
+      });
+    }
+     const subscriptionPlan = vendor.subscriptionPlan || "free";
+
+    // Count existing menu items
+    if (subscriptionPlan === "free") {
+      const menuCount = await menu.countDocuments({
+        vendorId: vendorId,
+        status: { $in: ["pending", "approved"] },
+      });
+
+      if (menuCount >= 3) {
+        return res.status(403).send({
+          message: "Free plan allows only 3 menu items. Please upgrade to Premium.",
+          upgradeRequired: true,
+        });
+      }
+    }
+  const result = await menu.insertOne(menuItem);
+  res.send(result);
+   } catch (error) {
+    console.error(error);
+
+    res.status(500).send({
+      message: "Failed to create menu item",
+    });
+  }
+})
+
+app.get("/menu/all", async (req, res) => {
   const result = await menu.find({}).toArray();
   res.send(result);
 });
 
+app.get("/menu", async (req, res) => {
+  const { vendorId } = req.query;
+
+  if (!vendorId) {
+    return res.status(400).send({
+      message: "Vendor ID is required.",
+    });
+  }
+
+  const result = await menu
+    .find({ vendorId })
+    .toArray();
+
+  res.send(result);
+});
+
 app.get('/menu/available', async (req, res) => {
-  const result = await menu.find({status: "approved", isActive: true}).toArray();
+  const result = await menu.find({ status: "approved", isActive: true }).toArray();
   res.send(result);
 });
 
@@ -80,13 +193,155 @@ app.delete("/menu/:id", async (req, res) => {
     _id: new ObjectId(req.params.id),
   });
 
+  app.get("/menu/available", async (req, res) => {
+  try {
+    const result = await menu.find({}).toArray();
+
+    res.send(result);
+  } catch (error) {
+    res.status(500).send({
+      message: "Failed to fetch menu items.",
+    });
+  }
+});
+
   res.send(result);
 });
 
-app.post("/orders",async (req, res) => {
+app.post("/orders", async (req, res) => {
   const order = req.body;
   const result = await orders.insertOne(order)
   res.send(result);
+})
+
+
+app.get("/orders", async (req, res) => {
+  const { customerId, vendorId } = req.query;
+
+  const query = {};
+
+  if (customerId) {
+    query.customerId = customerId;
+  }
+
+  if (vendorId) {
+    query.vendorId = vendorId;
+  }
+
+  if (!customerId && !vendorId) {
+    return res.status(400).send({
+      message: "Customer ID or Vendor ID is required.",
+    });
+  }
+
+  const result = await orders
+    .find(query)
+    .sort({ requestDate: -1 })
+    .toArray();
+
+  res.send(result);
+});
+
+
+app.patch("/orders/:id/status", async (req, res) => {
+  const { id } = req.params;
+  const { status, vendorId } = req.body;
+
+  if (!["accepted", "rejected"].includes(status)) {
+    return res.status(400).send({
+      message: "Invalid order status.",
+    });
+  }
+  if (!vendorId) {
+    return res.status(400).send({
+      message: "Vendor ID is required.",
+    });
+  }
+  const result = await orders.updateOne(
+    {
+      _id: new ObjectId(id),
+      vendorId,
+      status: "pending",
+    },
+    {
+      $set: { status },
+    }
+  );
+  if (result.modifiedCount === 0) {
+    return res.status(400).send({
+      message: "Order cannot be updated.",
+    });
+  }
+  res.send({
+    message: `Order ${status} successfully.`,
+  });
+});
+
+
+app.patch("/orders/:id/cancel", async (req, res) => {
+  const { id } = req.params;
+  const result = await orders.updateOne(
+    {
+      _id: new ObjectId(id),
+      status: { $in: ["pending", "accepted"] },
+    },
+    {
+      $set: { status: "cancelled" },
+    }
+  );
+  if (result.modifiedCount === 0) {
+    return res.status(400).send({
+      message: "Order cannot be cancelled",
+    });
+  }
+  res.send({
+    message: "Order cancelled successfully",
+  });
+});
+
+app.post("/payments/subscription-verify", async (req,res) => {
+  const {sessionId} = req.body;
+if (!sessionId) {
+  return res.send({success: false, message: "Session ID is required"});
+}
+
+  const { 
+    status,
+    customer_details,
+    payment_status,
+    metadata,
+    payment_intent,
+  } = await stripe.checkout.sessions.retrieve(sessionId);
+
+  if (status === 'complete' && payment_status === 'paid'){
+  const sessionQuery = {sessionId};
+  const existingPayment = await payments.findOne(sessionQuery);
+  if(existingPayment){
+    return res.send({success: false, message: 'Payment already verified'})
+  }
+  const payment = {
+    sessionId,
+    status,
+    customer_details,
+    payment_status,
+   userId: metadata.userId,
+    payment_intent,
+  }
+const result = await payments.insertOne(payment);
+const query = {_id: new ObjectId(metadata.userId)};
+const updatedDoc = {
+  $set: {
+     subscriptionPlan: "premium",
+  }
+}
+const updateResult = await users.updateOne(
+    query,
+    updatedDoc
+);
+ res.send({success:true, result,updateResult});
+ return
+}
+res.send({success: false, message: 'Payment verification failed'});
 })
 
 app.listen(port, () => {
