@@ -13,6 +13,8 @@ app.use(cors());
 
 const client = new MongoClient(`mongodb://${process.env.DB_USER}:${process.env.DB_PASSWORD}@ac-ooox2b5-shard-00-00.wywzt4u.mongodb.net:27017,ac-ooox2b5-shard-00-01.wywzt4u.mongodb.net:27017,ac-ooox2b5-shard-00-02.wywzt4u.mongodb.net:27017/?ssl=true&replicaSet=atlas-hhmttl-shard-0&authSource=admin`);
 
+
+
 export async function connectToMongoDB() {
   try {
     await client.connect();
@@ -26,6 +28,7 @@ export async function connectToMongoDB() {
 const connectedClient = await connectToMongoDB();
 const database = connectedClient.db("bigbitedb");
 const users = database.collection("user")
+const sessions = database.collection("session")
 const menu = database.collection("menu")
 const orders = database.collection("orders")
 const payments = database.collection("payments")
@@ -34,6 +37,49 @@ app.get('/', (req, res) => {
   res.send('Hello World!');
 });
 
+const verifyToken = async(req, res, next) => {
+const authHeader = req.headers.authorization;
+if(!authHeader){
+  res.status(401).send({message: 'unauthorized'});
+  return;
+}
+const token = authHeader.split(' ')[1];
+if(!token){
+   res.status(401).send({message: 'unauthorized'});
+  return;
+}
+const query = {token};
+const session = await sessions.findOne(query);
+if(!session){
+  res.status(401).send({message: 'unauthorized'});
+  return;
+}
+const userId = session.userId;
+const userQuery = {_id:new ObjectId(userId) };
+const user = await users.findOne(userQuery);
+if(!user) {
+  res.status(401).send({message: 'unauthorized'});
+  return;
+}
+req.user = user;
+next();
+}
+
+// const verifyCustomer = async(req, res, next) => {
+//   if(req.user.role !== 'customer'){
+//  res.status(401).send({message: 'Forbidden'});
+//  return;
+//   }
+//   next();
+// }
+
+// const verifyVendor = async(req, res, next) => {
+//   if(req.user.role !== 'vendor'){
+//  res.status(401).send({message: 'Forbidden'});
+//  return;
+//   }
+//   next();
+// }
 
 app.get("/users", async (req, res) => {
   try {
@@ -98,7 +144,9 @@ app.patch("/users/:id", async (req, res) => {
   res.send(result);
 });
 
-app.post('/menu', async (req, res) => {
+app.post('/menu',
+  //  verifyToken, verifyVendor,
+    async (req, res) => {
    try {
     const menuItem = req.body;
     const { vendorId } = menuItem;
@@ -235,14 +283,16 @@ app.delete("/menu/:id", async (req, res) => {
   res.send(result);
 });
 
-app.post("/orders", async (req, res) => {
+app.post("/orders", 
+  // verifyToken, verifyCustomer, 
+  async (req, res) => {
   const order = req.body;
   const result = await orders.insertOne(order)
   res.send(result);
 })
 
 
-app.get("/orders", async (req, res) => {
+app.get("/orders", async (req, res) => { 
   const { customerId, vendorId } = req.query;
 
   const query = {};
