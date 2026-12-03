@@ -65,21 +65,29 @@ const verifyToken = async (req, res, next) => {
   next();
 }
 
-// const verifyCustomer = async(req, res, next) => {
-//   if(req.user.role !== 'customer'){
-//  res.status(403).send({message: 'Forbidden'});
-//  return;
-//   }
-//   next();
-// }
+const verifyCustomer = async(req, res, next) => {
+  if(req.user.role !== 'customer'){
+ res.status(403).send({message: 'Forbidden'});
+ return;
+  }
+  next();
+}
 
-// const verifyVendor = async(req, res, next) => {
-//   if(req.user.role !== 'vendor'){
-//  res.status(403).send({message: 'Forbidden'});
-//  return;
-//   }
-//   next();
-// }
+const verifyVendor = async(req, res, next) => {
+  if(req.user.role !== 'vendor'){
+ res.status(403).send({message: 'Forbidden'});
+ return;
+  }
+  next();
+}
+
+const verifyAdmin = async(req, res, next) => {
+  if(req.user.role !== 'admin'){
+ res.status(403).send({message: 'Forbidden'});
+ return;
+  }
+  next();
+}
 
 app.get("/users", async (req, res) => {
   try {
@@ -108,7 +116,7 @@ app.get("/users", async (req, res) => {
 });
 
 
-app.get('/users/:id', async (req, res) => {
+app.get('/users/:id',verifyToken, async (req, res) => {
   const result = await users.findOne({
     _id: new ObjectId(req.params.id),
   });
@@ -144,9 +152,7 @@ app.patch("/users/:id", async (req, res) => {
   res.send(result);
 });
 
-app.post('/menu',
-  //  verifyToken, verifyVendor,
-  async (req, res) => {
+app.post('/menu', verifyToken, verifyVendor, async (req, res) => {
     try {
       const menuItem = req.body;
       const { vendorId } = menuItem;
@@ -189,7 +195,7 @@ app.post('/menu',
     }
   })
 
-app.get("/menu/all", async (req, res) => {
+app.get("/menu/all",verifyToken, async (req, res) => {
   const result = await menu.find({}).toArray();
   res.send(result);
 });
@@ -284,9 +290,7 @@ app.delete("/menu/:id", async (req, res) => {
   res.send(result);
 });
 
-app.post("/orders",
-  // verifyToken, verifyCustomer, 
-  async (req, res) => {
+app.post("/orders", verifyToken, verifyCustomer, async (req, res) => {
     const order = req.body;
     const result = await orders.insertOne(order)
     res.send(result);
@@ -369,7 +373,7 @@ app.patch("/orders/:id/status", async (req, res) => {
 });
 
 
-app.patch("/orders/:id/cancel", async (req, res) => {
+app.patch("/orders/:id/cancel",verifyToken, verifyCustomer, async (req, res) => {
   const { id } = req.params;
   const result = await orders.updateOne(
     {
