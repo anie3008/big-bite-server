@@ -326,6 +326,44 @@ app.patch("/orders/:id/cancel", async (req, res) => {
   });
 });
 
+app.get("/payments", async (req, res) => {
+  try {
+    const transactions = await payments
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const userIds = transactions
+      .filter((payment) => ObjectId.isValid(payment.userId))
+      .map((payment) => new ObjectId(payment.userId));
+
+    const vendors = await users
+      .find(
+        { _id: { $in: userIds } },
+        { projection: { name: 1, email: 1 } }
+      )
+      .toArray();
+
+    const vendorMap = {};
+
+    vendors.forEach((vendor) => {
+      vendorMap[vendor._id.toString()] = vendor;
+    });
+
+    const result = transactions.map((payment) => ({
+      ...payment,
+      vendor: vendorMap[payment.userId] || null,
+    }));
+
+    res.send(result);
+  } catch (error) {
+    console.error(error);
+    res.status(500).send({
+      message: "Failed to fetch transactions",
+    });
+  }
+});
+
 app.post("/payments/subscription-verify", async (req,res) => {
   const {sessionId} = req.body;
 if (!sessionId) {
